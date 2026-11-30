@@ -23,6 +23,25 @@ describe("flattenConcatChains", () => {
     expect(rewrite("local y = (a .. b and c) .. d")).toBe("local y = (a .. b and c) .. d");
   });
 
+  test("keeps a group an operator binding tighter than .. needs", () => {
+    const kept = [
+      "local n = #(a .. b) .. c",
+      "local s = -(a .. b) .. c",
+      "local s = 2 * (a .. b) .. c",
+      "local s = x .. (a .. b) + 1",
+      "local s = x .. (a .. b) ^ 2",
+      "local s = x .. (a .. b):upper()",
+      "local s = x .. (a .. b).len",
+      "local s = x .. (a .. b)[1]",
+    ];
+
+    for (const code of kept) expect(rewrite(code)).toBe(code);
+
+    expect(rewrite("local s = (a .. b) .. c == d")).toBe("local s = a .. b .. c == d");
+    expect(rewrite("local s = { x .. (a .. b), (c .. d) .. e }")).toBe("local s = { x .. a .. b, c .. d .. e }");
+    expect(rewrite("return x .. (a .. b)")).toBe("return x .. a .. b");
+  });
+
   test("keeps a group that ends an if-expression", () => {
     // `Result: ${ok ? "PASS" : "FAIL"}; n=${n}`, as TSTL lowers it for Luau. Without the
     // inner group, the `else` branch would take the rest of the concatenation.
@@ -85,6 +104,34 @@ describe("flattenConcatChains", () => {
     expect(rewrite('local s = "a\\"(b .. c)" .. d')).toBe('local s = "a\\"(b .. c)" .. d');
     expect(rewrite("local c = (a .. b) .. c -- (d .. e)")).toBe("local c = a .. b .. c -- (d .. e)");
     expect(rewrite("local l = [[(x .. y)]] .. z")).toBe("local l = [[(x .. y)]] .. z");
+  });
+
+  test("reads long strings and block comments that span lines as text", () => {
+    const literals = [
+      "local s = [[\nlocal r = (a .. b) .. c\n]]",
+      "local s = [==[\n(a .. b) .. c\n]] (d .. e) .. f\n]==]",
+      "--[[\nlocal r = (a .. b) .. c\n]]",
+      "--[=[\n(a .. b) .. c\n]=]",
+      "local s = f([[\n(a .. b) .. c\n]])",
+    ];
+
+    for (const code of literals) expect(rewrite(code)).toBe(code);
+
+    // Code after the closing bracket is code again.
+    expect(rewrite("local s = [[\n(a .. b)\n]] .. (c .. d) .. e")).toBe("local s = [[\n(a .. b)\n]] .. c .. d .. e");
+    expect(rewrite("--[[ x\n(a .. b) ]] local r = (c .. d) .. e")).toBe("--[[ x\n(a .. b) ]] local r = c .. d .. e");
+  });
+
+  test("reads a string continued onto the next line as text", () => {
+    expect(rewrite('local s = "x\\\n(a .. b) .. c"')).toBe('local s = "x\\\n(a .. b) .. c"');
+    expect(rewrite('local s = "x\\z\n   (a .. b) .. c"')).toBe('local s = "x\\z\n   (a .. b) .. c"');
+  });
+
+  test("reads a backtick string as text, interpolations included", () => {
+    const code = "local s = `(a .. b) .. {(c .. d) .. e} .. f`";
+
+    expect(rewrite(code)).toBe(code);
+    expect(rewrite('local s = `x{"`"}y` .. (a .. b) .. c')).toBe('local s = `x{"`"}y` .. a .. b .. c');
   });
 
   test("leaves a line with no concatenation alone", () => {

@@ -81,6 +81,13 @@ What it does:
 Unlike TypeScript-level tree shaking, this happens after bundling, so it also
 catches unused exports pulled in through re-export chains (barrel files).
 
+darklua-wasm 0.1.0 parses nested parentheses in exponential time, about three
+times slower per level. The plugin removes the nesting TSTL gives a template
+literal before darklua sees it, but some groups have to stay, such as the ones
+that end a ternary. If a file still nests more than 8 groups deep, the plugin
+leaves it unshaken and reports a warning naming the line. Splitting that
+expression into smaller ones lets the file shake again.
+
 ## Source maps
 
 With `"sourceMap": true` in your `compilerOptions`, the plugin rewrites the emitted

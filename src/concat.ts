@@ -45,6 +45,14 @@ export function flattenConcatChains(lines: Line[]): Line[] {
 const IDENTIFIER_END = /[\w\]")]/;
 
 /**
+ * What may sit on either side of a group for its parentheses to go: nothing
+ * that binds tighter than `..`. Without this, `#(a .. b) .. c` would take the
+ * length of `a` alone, and `x .. (a .. b):upper()` would only upper-case `b`.
+ */
+const LOOSE_BEFORE = /(?:^|\.\.|[=(,{[;<>])$/;
+const LOOSE_AFTER = /^(?:$|\.\.|[)},\];=<>~]|(?:and|or|then|do|end|else|elseif)(?:[^\w]|$))/;
+
+/**
  * Operators that bind looser than `..`, so a group holding one is not redundant.
  *
  * That includes a Luau if-expression. Its `else` branch runs as far right as it
@@ -82,6 +90,8 @@ function rewrite(text: string, mask: Uint8Array): string {
     if (IDENTIFIER_END.test(before.slice(-1))) continue;
 
     if (!before.endsWith("..") && !after.startsWith("..")) continue;
+
+    if (!LOOSE_BEFORE.test(before) || !LOOSE_AFTER.test(after)) continue;
 
     const inner = insideConcatOnly(text, mask, open + 1, index);
 

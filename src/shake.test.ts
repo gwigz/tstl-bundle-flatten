@@ -21,7 +21,7 @@ function timed<T>(run: () => T): { result: T; ms: number } {
 describe("shaking deeply nested expressions", () => {
   test("a template literal with seven values shakes in well under a second", () => {
     // How TSTL lowers `DUMP {"phase":${tostring(a)},...}` with seven values: fourteen
-    // groups inside a call. darklua-wasm 0.1.0 alone takes over a minute on this line.
+    // groups inside a call. Before flattening, this line took 43 s to build with shaking on.
     const code = `local unused = 1
 ll:OwnerSay(((((((((((((("DUMP {\\"phase\\":" .. tostring(_G, game.phase)) .. ",\\"score\\":") .. tostring(_G, game.score)) .. ",\\"left\\":") .. tostring(_G, game.left)) .. ",\\"loop\\":\\"") .. tostring(game.loop)) .. "\\",\\"name\\":\\"") .. tostring(game.name)) .. "\\",\\"mode\\":\\"") .. tostring(game.mode)) .. "\\",\\"bonuses\\":") .. tostring(_G, game.bonuses)) .. "}")
 `;
@@ -35,10 +35,13 @@ ll:OwnerSay(((((((((((((("DUMP {\\"phase\\":" .. tostring(_G, game.phase)) .. ",
   });
 
   test("forty values shake as fast as one", () => {
-    const code = `local x = 1\nprint(${nested(40, (inner) => `(${inner} .. tostring(x))`)})\n`;
-    const { ms } = timed(() => shakeBundle(code));
+    const code = `local unused = 1\nprint(${nested(40, (inner) => `(${inner} .. tostring(x))`)})\n`;
+    const warnings: string[] = [];
+    const { result, ms } = timed(() => shakeBundle(code, (message) => warnings.push(message)));
 
     expect(ms).toBeLessThan(1000);
+    expect(warnings).toEqual([]);
+    expect(result).toBe(`print(("a"${" .. tostring(x)".repeat(40)}))\n`);
   });
 
   test("leaves a file unshaken, with a warning, when groups that must stay nest too deep", () => {

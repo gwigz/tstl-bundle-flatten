@@ -25,10 +25,11 @@ const DARKLUA_CONFIG = {
  * The deepest nesting of parenthesised expressions shaking will hand to darklua.
  *
  * darklua-wasm 0.1.0 parses with a full_moon that backtracks on nested groups,
- * so each level multiplies the parse time by two to five. A template literal
- * of ternaries, whose groups flattening has to keep because each one ends an
- * if-expression, takes 0.4 to 0.5 seconds per line at 8 deep, 1 to 2 seconds
- * at 9 and 5 to 15 seconds at 10. Past this depth the file is left unshaken.
+ * so each level roughly triples the parse time. A template literal of
+ * ternaries, whose groups flattening has to keep because each one ends an
+ * if-expression, takes 0.1 to 0.5 seconds per line at 8 deep, 0.3 to 2 at 9
+ * and 1.5 to 5 at 10, depending on machine load. Past this depth the file is
+ * left unshaken.
  */
 export const MAX_GROUPING_DEPTH = 8;
 

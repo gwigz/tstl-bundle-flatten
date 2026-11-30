@@ -31,6 +31,20 @@ interface EmitHost {
   writeFile(path: string, code: string, writeByteOrderMark: boolean): void;
 }
 
+/** The fields of a `ts.Diagnostic` TSTL reads, so this package needs no TypeScript import. */
+interface Diagnostic {
+  category: number;
+  code: number;
+  file: undefined;
+  start: undefined;
+  length: undefined;
+  messageText: string;
+  source: string;
+}
+
+/** `ts.DiagnosticCategory.Warning`. */
+const WARNING = 0;
+
 const PLUGIN_NAME = "@gwigz/tstl-bundle-flatten";
 
 /**
@@ -40,6 +54,7 @@ const PLUGIN_NAME = "@gwigz/tstl-bundle-flatten";
 export function transformLines(
   code: string,
   { skipModules = [], format = true, shake = false }: Omit<PluginConfig, "name">,
+  warn?: (message: string) => void,
 ): Line[] {
   const original = splitLines(code);
   const flattened = flattenLines(original, skipModules);
@@ -49,7 +64,7 @@ export function transformLines(
   let lines = flattened === original ? original : [...flattened, inserted("")];
 
   if (shake) {
-    lines = shakeLines(lines);
+    lines = shakeLines(lines, warn);
   }
 
   if (format) {
@@ -60,11 +75,22 @@ export function transformLines(
 }
 
 const plugin = {
-  afterEmit(_program: unknown, options: CompilerOptions, emitHost: EmitHost, result: EmitFile[]) {
+  afterEmit(_program: unknown, options: CompilerOptions, emitHost: EmitHost, result: EmitFile[]): Diagnostic[] {
     const config = options.luaPlugins?.find((p) => p.name === PLUGIN_NAME);
+    const diagnostics: Diagnostic[] = [];
 
     for (const file of result) {
-      const lines = transformLines(file.code, config ?? {});
+      const lines = transformLines(file.code, config ?? {}, (message) =>
+        diagnostics.push({
+          category: WARNING,
+          code: 0,
+          file: undefined,
+          start: undefined,
+          length: undefined,
+          messageText: `${PLUGIN_NAME}: ${file.outputPath}: ${message}`,
+          source: PLUGIN_NAME,
+        }),
+      );
 
       file.code = render(lines);
 
@@ -79,6 +105,8 @@ const plugin = {
         emitHost.writeFile(`${file.outputPath}.map`, file.sourceMap, false);
       }
     }
+
+    return diagnostics;
   },
 };
 

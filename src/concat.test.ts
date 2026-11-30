@@ -87,6 +87,34 @@ describe("flattenConcatChains", () => {
     expect(rewrite("local l = [[(x .. y)]] .. z")).toBe("local l = [[(x .. y)]] .. z");
   });
 
+  test("reads long strings and block comments that span lines as text", () => {
+    const literals = [
+      "local s = [[\nlocal r = (a .. b) .. c\n]]",
+      "local s = [==[\n(a .. b) .. c\n]] (d .. e) .. f\n]==]",
+      "--[[\nlocal r = (a .. b) .. c\n]]",
+      "--[=[\n(a .. b) .. c\n]=]",
+      "local s = f([[\n(a .. b) .. c\n]])",
+    ];
+
+    for (const code of literals) expect(rewrite(code)).toBe(code);
+
+    // Code after the closing bracket is code again.
+    expect(rewrite("local s = [[\n(a .. b)\n]] .. (c .. d) .. e")).toBe("local s = [[\n(a .. b)\n]] .. c .. d .. e");
+    expect(rewrite("--[[ x\n(a .. b) ]] local r = (c .. d) .. e")).toBe("--[[ x\n(a .. b) ]] local r = c .. d .. e");
+  });
+
+  test("reads a string continued onto the next line as text", () => {
+    expect(rewrite('local s = "x\\\n(a .. b) .. c"')).toBe('local s = "x\\\n(a .. b) .. c"');
+    expect(rewrite('local s = "x\\z\n   (a .. b) .. c"')).toBe('local s = "x\\z\n   (a .. b) .. c"');
+  });
+
+  test("reads a backtick string as text, interpolations included", () => {
+    const code = "local s = `(a .. b) .. {(c .. d) .. e} .. f`";
+
+    expect(rewrite(code)).toBe(code);
+    expect(rewrite('local s = `x{"`"}y` .. (a .. b) .. c')).toBe('local s = `x{"`"}y` .. a .. b .. c');
+  });
+
   test("leaves a line with no concatenation alone", () => {
     const untouched = "local t = { a = (b), c = ((d)) }";
 

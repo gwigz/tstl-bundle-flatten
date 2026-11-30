@@ -1,4 +1,5 @@
-import type { Line } from "./lines";
+import { codeMask } from "./lexer";
+import { type Line, render } from "./lines";
 
 /**
  * Removes the redundant parentheses TSTL puts around concatenations.
@@ -21,56 +22,24 @@ import type { Line } from "./lines";
  * strings, so that case does not arise in a bundle.
  */
 export function flattenConcatChains(lines: Line[]): Line[] {
-  return lines.map((line) => (line.text.includes("..") ? { ...line, text: rewrite(line.text) } : line));
-}
+  if (!lines.some((line) => line.text.includes(".."))) return lines;
 
-/** Which characters of a line are code, rather than a string literal or a comment. */
-function codeMask(text: string): boolean[] {
-  const mask: boolean[] = Array.from({ length: text.length }, () => true);
+  // Long strings and block comments run across lines, so the mask is built over
+  // the whole chunk and each line reads its own slice of it.
+  const mask = codeMask(render(lines));
+  let offset = 0;
 
-  for (let index = 0; index < text.length; index++) {
-    const character = text[index];
+  return lines.map((line) => {
+    const from = offset;
 
-    if (character === "-" && text[index + 1] === "-") {
-      mask.fill(false, index);
+    offset += line.text.length + 1;
 
-      return mask;
-    }
+    if (!line.text.includes("..")) return line;
 
-    if (character === '"' || character === "'") {
-      mask[index] = false;
+    const text = rewrite(line.text, mask.subarray(from, from + line.text.length));
 
-      for (index++; index < text.length; index++) {
-        mask[index] = false;
-
-        if (text[index] === "\\") {
-          if (index + 1 < text.length) mask[++index] = false;
-
-          continue;
-        }
-
-        if (text[index] === character) break;
-      }
-
-      continue;
-    }
-
-    // Long brackets, `[[` through `[==[`. A line-based pass cannot follow one
-    // past the end of its line, so everything after it is treated as literal.
-    const long = /^\[=*\[/.exec(text.slice(index));
-
-    if (long) {
-      const close = text.indexOf(long[0].replace(/\[$/, "]").replace(/^\[/, "]"), index + long[0].length);
-
-      mask.fill(false, index, close === -1 ? text.length : close + long[0].length);
-
-      if (close === -1) return mask;
-
-      index = close + long[0].length - 1;
-    }
-  }
-
-  return mask;
+    return text === line.text ? line : { ...line, text };
+  });
 }
 
 const IDENTIFIER_END = /[\w\]")]/;
@@ -86,8 +55,7 @@ const IDENTIFIER_END = /[\w\]")]/;
  */
 const LOOSER = /(?:^|[^\w])(?:or|and|not|if)(?:[^\w]|$)|[<>~=]=|[<>]/;
 
-function rewrite(text: string): string {
-  const mask = codeMask(text);
+function rewrite(text: string, mask: Uint8Array): string {
   const opens: number[] = [];
   const drop = new Set<number>();
 
@@ -127,7 +95,7 @@ function rewrite(text: string): string {
 }
 
 /** Whether a group's own operators are all `..`, so its parentheses say nothing. */
-function insideConcatOnly(text: string, mask: boolean[], from: number, to: number): boolean {
+function insideConcatOnly(text: string, mask: Uint8Array, from: number, to: number): boolean {
   let depth = 0;
   let concatenates = false;
   let own = "";

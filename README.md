@@ -126,3 +126,7 @@ greet("world")
 ```
 
 No `____modules`, no `require`, no closures, just flat Lua.
+
+## Releasing
+
+Every change that should ship gets a changeset: run `bun run changeset`, pick a bump, and write one lowercase line. On `main`, the release workflow keeps a "chore: version packages" pull request open with the next version and changelog. Merging it publishes to npm through trusted publishing, with provenance.

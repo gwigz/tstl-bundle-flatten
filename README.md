@@ -45,14 +45,17 @@ Options are passed inline in the plugin entry:
   "format": true,
   // Remove unused code after flattening, requires darklua-wasm (default: false)
   "shake": false,
+  // Functions the shake may drop a call to when its result goes unused (default: [])
+  "pureFunctions": ["geometry.rotate"],
 }
 ```
 
-| Option        | Type       | Default | Description                                              |
-| ------------- | ---------- | ------- | -------------------------------------------------------- |
-| `skipModules` | `string[]` | `[]`    | Module names to leave untouched by the flattener         |
-| `format`      | `boolean`  | `true`  | Add whitespace between logical code blocks in the output |
-| `shake`       | `boolean`  | `false` | Remove unused top-level code after flattening            |
+| Option          | Type       | Default | Description                                                                 |
+| --------------- | ---------- | ------- | --------------------------------------------------------------------------- |
+| `skipModules`   | `string[]` | `[]`    | Module names to leave untouched by the flattener                            |
+| `format`        | `boolean`  | `true`  | Add whitespace between logical code blocks in the output                    |
+| `shake`         | `boolean`  | `false` | Remove unused top-level code after flattening                               |
+| `pureFunctions` | `string[]` | `[]`    | Functions without side effects, besides Luau's `math`, `vector` and `bit32` |
 
 ## Tree shaking
 
@@ -75,6 +78,13 @@ What it does:
 - Removes unused `local function` definitions and unused locals, including
   functions only referenced by other removed functions
 - Keeps side effects: an unused `local x = call()` becomes a bare `call()`
+- Removes locals that are only ever assigned, with their assignments. TSTL
+  declares a local ahead of the functions that use it (`local x` at the top,
+  `x = 1` further down), and darklua counts that later assignment as a use
+- Drops calls to pure functions whose result goes unused: Luau's `math`,
+  `vector` and `bit32` functions, and any listed in `pureFunctions`. A call
+  stays when its arguments might do something themselves, and a function is
+  never treated as pure once a local of its name could hide it
 - Shakes inlined lualib functions too, since they flatten into locals like
   everything else
 

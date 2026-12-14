@@ -1,4 +1,11 @@
 import { flattenConcatChains } from "./concat";
+import {
+  BUILTIN_PURE_FUNCTIONS,
+  joinLocalLists,
+  removeDeadStores,
+  restoreIndentation,
+  splitLocalLists,
+} from "./dead-stores";
 import { codeMask, deepestGrouping } from "./lexer";
 import { type Line, inserted, isBlank, render, splitLines } from "./lines";
 
@@ -10,7 +17,9 @@ import { type Line, inserted, isBlank, render, splitLines } from "./lines";
  * The heavy lifting is done by darklua (via its wasm build): the
  * `remove_unused_variable` rule removes unused locals and local functions
  * while preserving side effects (`local x = call()` becomes `call()`), and
- * `remove_empty_do` cleans up any scopes left empty by that removal.
+ * `remove_empty_do` cleans up any scopes left empty by that removal. The
+ * passes in `dead-stores.ts` run between darklua's rounds for what it leaves:
+ * locals that are only ever assigned, and calls to pure functions.
  */
 interface DarkluaWasm {
   process_code(code: string, config: unknown): string;
@@ -32,6 +41,19 @@ const DARKLUA_CONFIG = {
  * left unshaken.
  */
 export const MAX_GROUPING_DEPTH = 8;
+
+/**
+ * The most rounds of darklua and the dead store passes. Each round only goes
+ * one link further down a chain of locals that fed each other, so real code
+ * settles in two or three.
+ */
+const MAX_ROUNDS = 16;
+
+export interface ShakeOptions {
+  /** Functions besides Luau's built-in maths whose calls may be dropped when their result goes unused. */
+  pureFunctions?: readonly string[];
+  warn?: (message: string) => void;
+}
 
 const HEADER_COMMENT = /^--\[\[[^\n]*\]\]$/;
 
@@ -56,7 +78,7 @@ function loadDarklua(): DarkluaWasm {
  * Shakes the lines, or returns them untouched and passes `warn` the reason if
  * they nest too deep for darklua to parse in reasonable time.
  */
-export function shakeLines(lines: Line[], warn?: (message: string) => void): Line[] {
+export function shakeLines(lines: Line[], { pureFunctions = [], warn }: ShakeOptions = {}): Line[] {
   // darklua's parser is exponential in parenthesis nesting, and TSTL nests one level per value in
   // a template literal, so a long enough interpolated string never finishes parsing.
   const input = flattenConcatChains(lines);
@@ -69,7 +91,23 @@ export function shakeLines(lines: Line[], warn?: (message: string) => void): Lin
     return lines;
   }
 
-  const shaken = loadDarklua().process_code(code, DARKLUA_CONFIG);
+  const pure = new Set([...BUILTIN_PURE_FUNCTIONS, ...pureFunctions]);
+  let current = code;
+  let shaken = code;
+
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const split = splitLocalLists(current);
+    const processed = loadDarklua().process_code(split, DARKLUA_CONFIG).split("\n");
+
+    shaken = joinLocalLists(restoreIndentation(split.split("\n"), processed).join("\n"));
+
+    const next = removeDeadStores(shaken, pure);
+
+    if (next === undefined) break;
+
+    current = next;
+  }
+
   const shakenLines = shaken.split("\n");
 
   // `retain_lines` keeps the line count identical, blanking out what it
@@ -102,8 +140,8 @@ export function shakeLines(lines: Line[], warn?: (message: string) => void): Lin
   return compact;
 }
 
-export function shakeBundle(code: string, warn?: (message: string) => void): string {
-  return render(shakeLines(splitLines(code), warn));
+export function shakeBundle(code: string, options?: ShakeOptions): string {
+  return render(shakeLines(splitLines(code), options));
 }
 
 function tooDeep(code: string, { depth, index }: { depth: number; index: number }): string {

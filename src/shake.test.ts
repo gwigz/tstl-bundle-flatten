@@ -37,7 +37,7 @@ ll:OwnerSay(((((((((((((("DUMP {\\"phase\\":" .. tostring(_G, game.phase)) .. ",
   test("forty values shake as fast as one", () => {
     const code = `local unused = 1\nprint(${nested(40, (inner) => `(${inner} .. tostring(x))`)})\n`;
     const warnings: string[] = [];
-    const { result, ms } = timed(() => shakeBundle(code, (message) => warnings.push(message)));
+    const { result, ms } = timed(() => shakeBundle(code, { warn: (message) => warnings.push(message) }));
 
     expect(ms).toBeLessThan(1000);
     expect(warnings).toEqual([]);
@@ -48,7 +48,7 @@ ll:OwnerSay(((((((((((((("DUMP {\\"phase\\":" .. tostring(_G, game.phase)) .. ",
     // Groups that end an if-expression cannot be flattened, so these stay 12 deep.
     const code = `local unused = 1\nprint(${nested(12, (inner) => `(${inner} .. if ok then "y" else "n")`, "s")})\n`;
     const warnings: string[] = [];
-    const { result, ms } = timed(() => shakeBundle(code, (message) => warnings.push(message)));
+    const { result, ms } = timed(() => shakeBundle(code, { warn: (message) => warnings.push(message) }));
 
     expect(ms).toBeLessThan(1000);
     expect(result).toBe(code);
@@ -61,7 +61,7 @@ ll:OwnerSay(((((((((((((("DUMP {\\"phase\\":" .. tostring(_G, game.phase)) .. ",
     const code = `local unused = 1\nprint(${deepest})\n`;
     const warnings: string[] = [];
 
-    expect(shakeBundle(code, (message) => warnings.push(message))).toBe(`print(${deepest})\n`);
+    expect(shakeBundle(code, { warn: (message) => warnings.push(message) })).toBe(`print(${deepest})\n`);
     expect(warnings).toEqual([]);
   });
 

@@ -9,6 +9,8 @@ interface PluginConfig {
   skipModules?: string[];
   format?: boolean;
   shake?: boolean;
+  /** Functions besides Luau's built-in maths whose calls the shake may drop when their result goes unused. */
+  pureFunctions?: string[];
 }
 
 interface EmitFile {
@@ -53,7 +55,7 @@ const PLUGIN_NAME = "@gwigz/tstl-bundle-flatten";
  */
 export function transformLines(
   code: string,
-  { skipModules = [], format = true, shake = false }: Omit<PluginConfig, "name">,
+  { skipModules = [], format = true, shake = false, pureFunctions = [] }: Omit<PluginConfig, "name">,
   warn?: (message: string) => void,
 ): Line[] {
   const original = splitLines(code);
@@ -64,7 +66,7 @@ export function transformLines(
   let lines = flattened === original ? original : [...flattened, inserted("")];
 
   if (shake) {
-    lines = shakeLines(lines, warn);
+    lines = shakeLines(lines, { pureFunctions, warn });
   }
 
   if (format) {

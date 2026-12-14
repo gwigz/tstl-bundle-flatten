@@ -1,5 +1,11 @@
 # @gwigz/tstl-bundle-flatten
 
+## 1.4.2
+
+### Patch Changes
+
+- [#7](https://github.com/gwigz/tstl-bundle-flatten/pull/7) [`df14733`](https://github.com/gwigz/tstl-bundle-flatten/commit/df147330b88edc69ced79a02d456c29c16fc2a7a) Thanks [@gwigz](https://github.com/gwigz)! - shaking removes locals that are only ever assigned, and unused calls to pure functions (`pureFunctions` adds more)
+
 ## 1.4.1
 
 ### Patch Changes

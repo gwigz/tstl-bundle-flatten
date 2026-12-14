@@ -31,6 +31,12 @@ export interface Resolution {
   topOfBlock: Uint8Array;
   /** For each token, whether a `local`'s values may still be running, so its names aren't in scope. */
   pending: Uint8Array;
+  /**
+   * Whether every bracket and block closed the one it should and the chunk
+   * ended with none open. When not, the walk lost track somewhere and none of
+   * the above can be trusted.
+   */
+  balanced: boolean;
 }
 
 type Frame =
@@ -68,6 +74,14 @@ const BINARY = new Set([
 const BEFORE_EXPRESSION = new Set([
   ...[...BINARY].filter((text) => text !== "." && text !== ":" && text !== "::"),
   "=",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "//=",
+  "%=",
+  "^=",
+  "..=",
   "return",
   "not",
   "in",
@@ -155,7 +169,11 @@ export function resolve(tokens: Token[]): Resolution {
     return -1;
   };
 
+  let balanced = true;
+
   const pop = (kind: Frame["kind"]) => {
+    if (stack.length < 2 || stack[stack.length - 1].kind !== kind) balanced = false;
+
     for (let at = stack.length - 1; at > 0; at--) {
       if (stack[at].kind === kind) {
         stack.length = at;
@@ -387,7 +405,9 @@ export function resolve(tokens: Token[]): Resolution {
     }
   }
 
-  return { bindings, refers, declares, topOfBlock, pending: pendingAt };
+  if (stack.length !== 1 || pending?.untilToken !== undefined || parameters !== undefined) balanced = false;
+
+  return { bindings, refers, declares, topOfBlock, pending: pendingAt, balanced };
 
   /** Resolves a name as the block enclosing the function being opened sees it. */
   function lookupBelow(index: number): number {

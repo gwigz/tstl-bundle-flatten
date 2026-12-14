@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { removeDeadStores } from "./dead-stores";
 import plugin from "./index";
 import { shakeBundle } from "./shake";
 
@@ -173,6 +174,29 @@ end)
 local options = {flag = 3}
 print(options)
 `);
+  });
+
+  test("follows an if-expression after a compound assignment", () => {
+    const code = `local ready
+local function count(ready)
+    local total = 0
+    total += if ready then 1 else 2
+    return total
+end
+local function start()
+    ready = true
+end
+start()
+print(count(false), ready)
+`;
+
+    expect(shakeBundle(code)).toBe(code);
+  });
+
+  test("leaves a chunk whose blocks it cannot follow untouched", () => {
+    // An \`end\` too many: the walk loses track of the blocks, so the pass does nothing.
+    expect(removeDeadStores("local unused\nunused = 1\nend\n", new Set())).toBeUndefined();
+    expect(removeDeadStores("local unused\nunused = 1\n", new Set())).toBe("\nlocal unused = 1\n");
   });
 
   test("drops a forward-declared function nothing calls", () => {

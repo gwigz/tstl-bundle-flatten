@@ -444,6 +444,9 @@ function dropPureCalls(
 export function removeDeadStores(text: string, pure: ReadonlySet<string>): string | undefined {
   const tokens = tokenize(text);
   const resolution = resolve(tokens);
+
+  // A chunk the walk could not follow is left as darklua made it.
+  if (!resolution.balanced) return undefined;
   const edits = [...localiseDeadStores(tokens, resolution), ...dropPureCalls(tokens, resolution, text, pure)];
 
   return edits.length > 0 ? applyEdits(text, edits) : undefined;

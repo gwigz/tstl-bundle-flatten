@@ -1,5 +1,11 @@
 # @gwigz/tstl-bundle-flatten
 
+## 1.4.3
+
+### Patch Changes
+
+- [#9](https://github.com/gwigz/tstl-bundle-flatten/pull/9) [`ad19a5a`](https://github.com/gwigz/tstl-bundle-flatten/commit/ad19a5a576de00379d791c21faadd19dea6b5077) Thanks [@gwigz](https://github.com/gwigz)! - An export used above its definition is declared ahead of that use, where it used to read a nil global. Comparing an export with `==` no longer turns into a declaration.
+
 ## 1.4.2
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@gwigz/tstl-bundle-flatten",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "TSTL plugin that flattens luaBundle output, eliminating the module system",
   "keywords": [
     "bundle",

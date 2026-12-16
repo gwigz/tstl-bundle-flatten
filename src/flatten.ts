@@ -20,15 +20,47 @@ const REQUIRE_LINE = /^[ \t]*(?:local ____\w+ = )?require\("[^"]+"\)$/;
 const IMPORT_LINE = /^([ \t]*)local (\w+) = ____\w+\.(\w+)$/;
 const NAMESPACE_REQUIRE = /^[ \t]*local \w+ = require\("([^"]+)"\)$/;
 const INDENT = /^ {4}/;
+const EXPORT_DEFINITION = /function ____exports\.(\w+)\s*\(|____exports\.(\w+)\s*=(?!=)/g;
+const EXPORT_MENTION = /____exports\.(\w+)/g;
 const RETURN_EXPORTS = /(?:^|\n)return (?:____exports|\{[^}]*\})$/;
+
+/**
+ * Exports a module mentions above their definition, in the order they're mentioned.
+ *
+ * A read of `____exports.x` looks the name up when it runs, so it can stand above the line that
+ * fills it in. A local can't be seen above its own declaration: the same read would reach for a
+ * global instead, which is nil.
+ */
+function earlyExports(lines: Line[]): Set<string> {
+  const mentioned = new Set<string>();
+  const defined = new Set<string>();
+  const early = new Set<string>();
+
+  for (const { text } of lines) {
+    const definitions = new Set([...text.matchAll(EXPORT_DEFINITION)].map((match) => match[1] ?? match[2]));
+
+    for (const name of definitions) {
+      if (mentioned.has(name) && !defined.has(name)) early.add(name);
+
+      defined.add(name);
+    }
+
+    for (const [, name] of text.matchAll(EXPORT_MENTION)) mentioned.add(name);
+  }
+
+  return new Set([...mentioned].filter((name) => early.has(name)));
+}
 
 /** Rewrites the ____exports table away, one line at a time. */
 function stripExports(lines: Line[]): Line[] {
+  const early = earlyExports(lines);
+  const local = (name: string) => (early.has(name) ? "" : "local ");
+
   const rewritten = lines.map((line) => ({
     ...line,
     text: line.text
-      .replace(/function ____exports\.(\w+)\s*\(/g, "local function $1(")
-      .replace(/____exports\.(\w+)\s*=/g, "local $1 =")
+      .replace(/function ____exports\.(\w+)\s*\(/g, (_, name) => `${local(name)}function ${name}(`)
+      .replace(/____exports\.(\w+)\s*=(?!=)/g, (_, name) => `${local(name)}${name} =`)
       .replace(/____exports\./g, ""),
   }));
 
@@ -45,7 +77,10 @@ function stripExports(lines: Line[]): Line[] {
     rest[0] = { ...rest[0], text: prefix + rest[0].text };
   }
 
-  return [...rewritten.slice(0, index), ...rest];
+  // Declared where the table was, so every function below shares the one local.
+  const declarations = early.size > 0 ? [inserted(`local ${[...early].join(", ")}`)] : [];
+
+  return [...rewritten.slice(0, index), ...declarations, ...rest];
 }
 
 /** Drops a trailing `return ____exports` or `return { ... }`. */

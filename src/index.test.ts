@@ -276,6 +276,109 @@ end
 `);
   });
 
+  test("declares an export ahead of a function that uses it early", () => {
+    const code = tstlBundle(
+      [
+        [
+          "src/show",
+          `local ____exports = {}
+local function finish()
+    ____exports.stage(____exports.SPEED)
+end
+function ____exports.run()
+    finish()
+end
+____exports.SPEED = 2
+function ____exports.stage(speed)
+    print(speed)
+end
+return ____exports`,
+        ],
+      ],
+      "src/show",
+    );
+
+    expect(flattenBundle(code, [])).toMatchInlineSnapshot(`
+      "--[[ Generated with https://github.com/TypeScriptToLua/TypeScriptToLua ]]
+
+      local stage, SPEED
+      local function finish()
+          stage(SPEED)
+      end
+      local function run()
+          finish()
+      end
+      SPEED = 2
+      function stage(speed)
+          print(speed)
+      end
+      "
+    `);
+  });
+
+  test("assigns an early export in place each time it's set", () => {
+    const code = tstlBundle(
+      [
+        [
+          "src/count",
+          `local ____exports = {}
+local function read()
+    return ____exports.count
+end
+____exports.count = 0
+function ____exports.add()
+    ____exports.count = ____exports.count + 1
+    return read()
+end
+return ____exports`,
+        ],
+      ],
+      "src/count",
+    );
+
+    expect(flattenBundle(code, [])).toMatchInlineSnapshot(`
+      "--[[ Generated with https://github.com/TypeScriptToLua/TypeScriptToLua ]]
+
+      local count
+      local function read()
+          return count
+      end
+      count = 0
+      local function add()
+          count = count + 1
+          return read()
+      end
+      "
+    `);
+  });
+
+  test("leaves a comparison with an export alone", () => {
+    const code = tstlBundle(
+      [
+        [
+          "src/limit",
+          `local ____exports = {}
+____exports.LIMIT = 3
+function ____exports.full(count)
+    return ____exports.LIMIT == count
+end
+return ____exports`,
+        ],
+      ],
+      "src/limit",
+    );
+
+    expect(flattenBundle(code, [])).toMatchInlineSnapshot(`
+      "--[[ Generated with https://github.com/TypeScriptToLua/TypeScriptToLua ]]
+
+      local LIMIT = 3
+      local function full(count)
+          return LIMIT == count
+      end
+      "
+    `);
+  });
+
   test("strips return with table constructor", () => {
     const code = tstlBundle(
       [

@@ -859,3 +859,56 @@ return ____exports`,
     ]);
   });
 });
+
+test("flattens a keyword export, early read and renamed import without touching literals", () => {
+  const code = tstlBundle(
+    [
+      [
+        "a",
+        `local ____exports = {}
+local ____export_end = 1
+local function call()
+    return ____exports["end"]()
+end
+____exports["end"] = function()
+    return ____export_end
+end
+return ____exports`,
+      ],
+      [
+        "b",
+        `local ____a = require("a")
+local finish = ____a["end"]
+print(finish(), '____exports["end"]')`,
+      ],
+    ],
+    "b",
+  );
+  const out = flattenBundle(code, []);
+  expect(out).toContain("local ____export_end_1\n");
+  expect(out).toContain("return ____export_end_1()");
+  expect(out).toContain("function ____export_end_1()");
+  expect(out).toContain("local finish = ____export_end_1");
+  expect(out).toContain(`print(finish(), '____exports["end"]')`);
+});
+
+test("keyword functions can call themselves", () => {
+  const out = flattenBundle(
+    tstlBundle(
+      [
+        [
+          "a",
+          `local ____exports = {}
+____exports["repeat"] = function(n)
+    return n > 0 and ____exports["repeat"](n - 1)
+end
+return ____exports`,
+        ],
+      ],
+      "a",
+    ),
+    [],
+  );
+  expect(out).toContain("local function ____export_repeat(n)");
+  expect(out).toContain("and ____export_repeat(n - 1)");
+});

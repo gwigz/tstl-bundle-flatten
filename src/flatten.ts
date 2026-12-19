@@ -1,3 +1,5 @@
+import { codeMask } from "./lexer";
+import { KEYWORDS } from "./tokens";
 import { type Line, inserted, isBlank, render, splitLines } from "./lines";
 
 /**
@@ -23,6 +25,43 @@ const INDENT = /^ {4}/;
 const EXPORT_DEFINITION = /function ____exports\.(\w+)\s*\(|____exports\.(\w+)\s*=(?!=)/g;
 const EXPORT_MENTION = /____exports\.(\w+)/g;
 const RETURN_EXPORTS = /(?:^|\n)return (?:____exports|\{[^}]*\})$/;
+
+// TSTL uses brackets for Lua keywords. Give those fields a legal local name before
+// the ordinary passes collect forward references and resolve imports.
+function keywordFields(lines: Line[], names: Map<string, string>, bundle: string): Line[] {
+  if (!lines.some((line) => line.text.includes('["'))) return lines;
+  const requires = new Set(
+    lines.flatMap(({ text }) => {
+      const binding = /^\s*local (____\w+) = require\(/.exec(text);
+      return binding ? [binding[1]] : [];
+    }),
+  );
+  const mask = codeMask(render(lines));
+  let start = 0;
+  return lines.map((line) => {
+    const offset = start;
+    start += line.text.length + 1;
+    const text = line.text.replace(
+      /\b____exports\["(\w+)"\]|^([ \t]*local \w+ = )(____\w+)\["(\w+)"\]$/g,
+      (match, field, prefix, from, imported, index) => {
+        const key = field ?? imported;
+        if (!mask[offset + index] || !KEYWORDS.has(key) || (from && !requires.has(from))) return match;
+        let name = names.get(key);
+        if (!name) {
+          const base = "____export_" + key;
+          name = base;
+          let suffix = 0;
+          while (bundle.includes(name)) name = base + "_" + ++suffix;
+          names.set(key, name);
+        }
+        return (prefix ?? "") + (from ?? "____exports") + "." + name;
+      },
+    );
+    if (text === line.text) return line;
+    // A recursive function must see its own local inside the body.
+    return { ...line, text: text.replace(/^____exports\.(\w+) = function\(/, "function ____exports.$1(") };
+  });
+}
 
 /**
  * Exports a module mentions above their definition, in the order they're mentioned.
@@ -202,6 +241,7 @@ export function flattenLines(lines: Line[], skipModules: string[]): Line[] {
   const header = code.slice(0, runtimeStart + 1);
   const headerLineCount = header.split("\n").length - 1;
   const bodies: Line[][] = [];
+  const names = new Map<string, string>();
 
   MODULE.lastIndex = 0;
 
@@ -210,10 +250,12 @@ export function flattenLines(lines: Line[], skipModules: string[]): Line[] {
   while ((match = MODULE.exec(code)) !== null) {
     if (skipModules.includes(match[1])) continue;
 
-    const bodyStart = match.indices![2][0];
+    const bodyStart = match.indices![2]![0];
     const firstLine = code.slice(0, bodyStart).split("\n").length - 1;
     const bodyLines = lines.slice(firstLine, firstLine + match[2].split("\n").length);
-    const body = trimLines(stripEmptyScopes(stripImports(stripReturn(stripExports(bodyLines)))));
+    const body = trimLines(
+      stripEmptyScopes(stripImports(stripReturn(stripExports(keywordFields(bodyLines, names, code))))),
+    );
 
     // An emptied-out module still contributes its separator, as it did when
     // this worked on strings and pushed "" into the joined list.

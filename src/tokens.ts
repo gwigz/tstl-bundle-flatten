@@ -13,7 +13,7 @@ export interface Token {
   backtick?: boolean;
 }
 
-const KEYWORDS = new Set([
+export const KEYWORDS = new Set([
   "and",
   "break",
   "continue",

@@ -1,5 +1,11 @@
 # @gwigz/tstl-bundle-flatten
 
+## 1.4.4
+
+### Patch Changes
+
+- [#11](https://github.com/gwigz/tstl-bundle-flatten/pull/11) [`8eae426`](https://github.com/gwigz/tstl-bundle-flatten/commit/8eae426cb1eb8d1bf0c44a7b8c3f1b6692180b08) Thanks [@gwigz](https://github.com/gwigz)! - Flatten imports and exports named after Lua keywords without leaving references to a removed module table.
+
 ## 1.4.3
 
 ### Patch Changes

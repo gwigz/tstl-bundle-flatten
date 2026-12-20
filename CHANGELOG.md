@@ -1,5 +1,11 @@
 # @gwigz/tstl-bundle-flatten
 
+## 1.4.5
+
+### Patch Changes
+
+- [#13](https://github.com/gwigz/tstl-bundle-flatten/pull/13) [`38ca426`](https://github.com/gwigz/tstl-bundle-flatten/commit/38ca42653c453427aaf4dd6eab817f3f39bb3e7a) Thanks [@gwigz](https://github.com/gwigz)! - Preserve field reads on escaped Lua names and compiler temporaries when flattening imports.
+
 ## 1.4.4
 
 ### Patch Changes

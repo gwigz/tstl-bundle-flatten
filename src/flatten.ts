@@ -18,8 +18,8 @@ import { type Line, inserted, isBlank, render, splitLines } from "./lines";
 const MODULE = /\["([^"]+)"\] = function\([^)]*\)\s*\n([\s\S]*?)\n end,/dg;
 
 const EXPORTS_TABLE = "local ____exports = {}";
-const REQUIRE_LINE = /^[ \t]*(?:local ____\w+ = )?require\("[^"]+"\)$/;
-const IMPORT_LINE = /^([ \t]*)local (\w+) = ____\w+\.(\w+)$/;
+const REQUIRE_LINE = /^[ \t]*(?:local (____\w+) = )?require\("[^"]+"\)$/;
+const IMPORT_LINE = /^([ \t]*)local (\w+) = (____\w+)\.(\w+)$/;
 const NAMESPACE_REQUIRE = /^[ \t]*local \w+ = require\("([^"]+)"\)$/;
 const INDENT = /^ {4}/;
 const EXPORT_DEFINITION = /function ____exports\.(\w+)\s*\(|____exports\.(\w+)\s*=(?!=)/g;
@@ -136,6 +136,9 @@ function stripReturn(lines: Line[]): Line[] {
 
 /** Drops require() calls and resolves the destructuring that follows them. */
 function stripImports(lines: Line[]): Line[] {
+  // TSTL also prefixes escaped Lua keywords and temporaries with four underscores.
+  // Only a binding introduced by require can supply a named import.
+  const modules = new Set<string>();
   const result: Line[] = [];
 
   for (let index = 0; index < lines.length; index++) {
@@ -157,17 +160,21 @@ function stripImports(lines: Line[]): Line[] {
       }
     }
 
-    if (REQUIRE_LINE.test(line.text)) continue;
+    const binding = REQUIRE_LINE.exec(line.text);
+    if (binding) {
+      if (binding[1]) modules.add(binding[1]);
+      continue;
+    }
 
     const match = IMPORT_LINE.exec(line.text);
 
-    if (!match) {
+    if (!match || !modules.has(match[3])) {
       result.push(line);
 
       continue;
     }
 
-    const [, indent, localName, exportName] = match;
+    const [, indent, localName, , exportName] = match;
 
     // Same name means the earlier module already put it in scope.
     if (localName === exportName) continue;

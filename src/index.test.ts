@@ -75,6 +75,26 @@ local TIMEOUT = 30
 `);
   });
 
+  test("keeps fields of escaped Lua names and generated temporaries", () => {
+    const code = tstlBundle(
+      [
+        [
+          "src/main",
+          `local ____local = read()
+local x = ____local.x
+local ____temp = point()
+local height = ____temp.y
+print(x, height)`,
+        ],
+      ],
+      "src/main",
+    );
+
+    const flattened = flattenBundle(code, []);
+    expect(flattened).toContain("local x = ____local.x");
+    expect(flattened).toContain("local height = ____temp.y");
+  });
+
   test("hoists a renaming re-export out of the scope its require was in", () => {
     const code = tstlBundle(
       [

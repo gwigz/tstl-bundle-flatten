@@ -6,6 +6,7 @@ import {
   restoreIndentation,
   splitLocalLists,
 } from "./dead-stores";
+import { removeDeadFunctions } from "./dead-functions";
 import { codeMask, deepestGrouping } from "./lexer";
 import { type Line, inserted, isBlank, render, splitLines } from "./lines";
 
@@ -18,8 +19,9 @@ import { type Line, inserted, isBlank, render, splitLines } from "./lines";
  * `remove_unused_variable` rule removes unused locals and local functions
  * while preserving side effects (`local x = call()` becomes `call()`), and
  * `remove_empty_do` cleans up any scopes left empty by that removal. The
- * passes in `dead-stores.ts` run between darklua's rounds for what it leaves:
- * locals that are only ever assigned, and calls to pure functions.
+ * passes in `dead-functions.ts` and `dead-stores.ts` run between darklua's
+ * rounds for what it leaves: functions only named by one another, locals that
+ * are only ever assigned, and calls to pure functions.
  */
 interface DarkluaWasm {
   process_code(code: string, config: unknown): string;
@@ -101,7 +103,7 @@ export function shakeLines(lines: Line[], { pureFunctions = [], warn }: ShakeOpt
 
     shaken = joinLocalLists(restoreIndentation(split.split("\n"), processed).join("\n"));
 
-    const next = removeDeadStores(shaken, pure);
+    const next = removeDeadFunctions(shaken) ?? removeDeadStores(shaken, pure);
 
     if (next === undefined) break;
 

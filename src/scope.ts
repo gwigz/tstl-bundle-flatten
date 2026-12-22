@@ -1,4 +1,4 @@
-import { type Token, isIdentifier, isKeyword, isPunct, isWord } from "./tokens";
+import { type Token, endsExpression, isIdentifier, isKeyword, isPunct, isWord } from "./tokens";
 
 /**
  * Resolves each name in a chunk to the local it means, enough for the shake
@@ -29,6 +29,8 @@ export interface Resolution {
   declares: Uint8Array;
   /** For each token, whether it sits at the top of a block rather than inside a bracket. */
   topOfBlock: Uint8Array;
+  /** For each token, how many blocks and brackets it sits inside, or -1 for one read ahead as part of a declaration. */
+  depth: Int32Array;
   /** For each token, whether a `local`'s values may still be running, so its names aren't in scope. */
   pending: Uint8Array;
   /**
@@ -92,29 +94,32 @@ const BEFORE_EXPRESSION = new Set([
   "#",
 ]);
 
-function endsExpression(token: Token | undefined): boolean {
-  if (token === undefined) return false;
-  if (token.kind === "number" || token.kind === "string") return true;
-  if (token.kind === "name") return !isKeyword(token) || ["end", "true", "false", "nil"].includes(token.text);
-
-  return [")", "]", "}", "..."].includes(token.text);
-}
-
 export function resolve(tokens: Token[]): Resolution {
   const bindings: Binding[] = [];
   const refers = new Int32Array(tokens.length).fill(-1);
   const declares = new Uint8Array(tokens.length);
   const topOfBlock = new Uint8Array(tokens.length);
   const pendingAt = new Uint8Array(tokens.length);
+  const depth = new Int32Array(tokens.length).fill(-1);
   const stack: Frame[] = [{ kind: "block", opener: "chunk", names: new Map() }];
   /** Whether each `then`, `elseif` and `else` belongs to an if-expression. */
   const inExpression = new Uint8Array(tokens.length);
 
-  /** Names declared by a `local` with values or a `for`, waiting for their statement to end. */
-  let pending: { names: number[]; depth: number; untilToken?: string } | undefined;
+  /**
+   * Names declared by a `local` with values or a `for`, waiting for their statement to end. One
+   * value can be a function holding more of them, so the innermost is last.
+   */
+  const waiting: { names: number[]; depth: number; untilToken?: string }[] = [];
   /** Names a function's parameter list declares once its body opens. */
   let parameters: number[] | undefined;
   let repeatDepth = 0;
+
+  /** Whether the innermost block belongs to a value or a `for` header still being read. */
+  const inValue = (): boolean => {
+    const pending = waiting[waiting.length - 1];
+
+    return pending !== undefined && stack.findLastIndex(({ kind }) => kind === "block") < pending.depth;
+  };
 
   const block = () => {
     for (let at = stack.length - 1; at >= 0; at--) {
@@ -187,6 +192,8 @@ export function resolve(tokens: Token[]): Resolution {
     const token = tokens[index];
     const previous = tokens[index - 1];
 
+    const pending = waiting[waiting.length - 1];
+
     // A `local`'s names come into scope once its values end: back at its depth, after something
     // that ends an expression, at something that can't carry one on.
     if (pending && pending.untilToken === undefined && stack.length === pending.depth && endsExpression(previous)) {
@@ -199,14 +206,15 @@ export function resolve(tokens: Token[]): Resolution {
 
       if (!carriesOn) {
         bring(pending.names);
-        pending = undefined;
+        waiting.pop();
       }
     }
 
     const top = stack[stack.length - 1];
 
     topOfBlock[index] = top.kind === "block" ? 1 : 0;
-    pendingAt[index] = pending ? 1 : 0;
+    pendingAt[index] = inValue() ? 1 : 0;
+    depth[index] = stack.length - 1;
 
     if (token.kind === "punct") {
       if (token.text === "(" || token.text === "[" || token.text === "{") {
@@ -271,9 +279,7 @@ export function resolve(tokens: Token[]): Resolution {
         }
 
         if (valued) {
-          if (pending) for (const id of pending.names) bindings[id].uncertain = true;
-
-          pending = { names: ids, depth: stack.length };
+          waiting.push({ names: ids, depth: stack.length });
           index = at + 1;
         } else {
           bring(ids);
@@ -326,21 +332,19 @@ export function resolve(tokens: Token[]): Resolution {
           at += 2;
         }
 
-        if (pending) for (const id of pending.names) bindings[id].uncertain = true;
-
-        pending = { names, depth: stack.length, untilToken: "do" };
+        waiting.push({ names, depth: stack.length, untilToken: "do" });
         index = at;
 
         break;
       }
 
       case "do": {
+        const header = waiting[waiting.length - 1];
+        const opensLoop = header?.untilToken === "do" && header.depth === stack.length;
+
         stack.push({ kind: "block", opener: "do", names: new Map() });
 
-        if (pending?.untilToken === "do") {
-          bring(pending.names);
-          pending = undefined;
-        }
+        if (opensLoop) bring(waiting.pop()!.names);
 
         break;
       }
@@ -405,9 +409,10 @@ export function resolve(tokens: Token[]): Resolution {
     }
   }
 
-  if (stack.length !== 1 || pending?.untilToken !== undefined || parameters !== undefined) balanced = false;
+  if (stack.length !== 1 || waiting.some(({ untilToken }) => untilToken !== undefined) || parameters !== undefined)
+    balanced = false;
 
-  return { bindings, refers, declares, topOfBlock, pending: pendingAt, balanced };
+  return { bindings, refers, declares, topOfBlock, depth, pending: pendingAt, balanced };
 
   /** Resolves a name as the block enclosing the function being opened sees it. */
   function lookupBelow(index: number): number {

@@ -2,8 +2,8 @@
  * Line tracking for the emit transforms.
  *
  * Flattening, shaking and formatting are all whole-line operations: they drop
- * lines, rewrite a line in place, or insert blank ones, and they never split,
- * merge or reorder. That means each output line can carry the index of the
+ * lines, move them, rewrite a line in place, or insert blank ones, and they
+ * never split or merge one. That means each output line can carry the index of the
  * bundle line it came from, which is everything a source map needs. The
  * generated column is not preserved, but the viewer only ever reports lines.
  */

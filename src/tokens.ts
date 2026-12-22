@@ -79,6 +79,15 @@ export function isWord(token: Token | undefined, text: string): boolean {
   return token?.kind === "name" && token.text === text;
 }
 
+/** Whether an expression can end with this token. */
+export function endsExpression(token: Token | undefined): boolean {
+  if (token === undefined) return false;
+  if (token.kind === "number" || token.kind === "string") return true;
+  if (token.kind === "name") return !isKeyword(token) || ["end", "true", "false", "nil"].includes(token.text);
+
+  return [")", "]", "}", "..."].includes(token.text);
+}
+
 /**
  * Splits a chunk into tokens. Literals and comments are found by `codeMask`,
  * so a string reads as one token whatever it holds.

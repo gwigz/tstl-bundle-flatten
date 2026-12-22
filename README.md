@@ -45,17 +45,20 @@ Options are passed inline in the plugin entry:
   "format": true,
   // Remove unused code after flattening, requires darklua-wasm (default: false)
   "shake": false,
+  // Move hoisted functions back below the locals they read (default: false)
+  "orderFunctions": false,
   // Functions the shake may drop a call to when its result goes unused (default: [])
   "pureFunctions": ["geometry.rotate"],
 }
 ```
 
-| Option          | Type       | Default | Description                                                                 |
-| --------------- | ---------- | ------- | --------------------------------------------------------------------------- |
-| `skipModules`   | `string[]` | `[]`    | Module names to leave untouched by the flattener                            |
-| `format`        | `boolean`  | `true`  | Add whitespace between logical code blocks in the output                    |
-| `shake`         | `boolean`  | `false` | Remove unused top-level code after flattening                               |
-| `pureFunctions` | `string[]` | `[]`    | Functions without side effects, besides Luau's `math`, `vector` and `bit32` |
+| Option           | Type       | Default | Description                                                                   |
+| ---------------- | ---------- | ------- | ----------------------------------------------------------------------------- |
+| `skipModules`    | `string[]` | `[]`    | Module names to leave untouched by the flattener                              |
+| `format`         | `boolean`  | `true`  | Add whitespace between logical code blocks in the output                      |
+| `shake`          | `boolean`  | `false` | Remove unused top-level code after flattening                                 |
+| `orderFunctions` | `boolean`  | `false` | Move hoisted functions below the locals they read, and declare those in place |
+| `pureFunctions`  | `string[]` | `[]`    | Functions without side effects, besides Luau's `math`, `vector` and `bit32`   |
 
 ## Tree shaking
 
@@ -76,7 +79,7 @@ npm install -D darklua-wasm
 What it does:
 
 - Removes unused `local function` definitions and unused locals, including
-  functions only referenced by other removed functions
+  functions only referenced by other removed functions, or by each other
 - Keeps side effects: an unused `local x = call()` becomes a bare `call()`
 - Removes locals that are only ever assigned, with their assignments. TSTL
   declares a local ahead of the functions that use it (`local x` at the top,
@@ -97,6 +100,41 @@ literal before darklua sees it, but some groups have to stay, such as the ones
 that end a ternary. If a file still nests more than 8 groups deep, the plugin
 leaves it unshaken and reports a warning naming the line. Splitting that
 expression into smaller ones lets the file shake again.
+
+## Ordering functions
+
+JavaScript lets you call a function above its definition, so TSTL lifts such a function to
+the top of its module and declares every local it reads ahead of it:
+
+```lua
+local LIMIT, isOver
+function isOver(n)
+  return n > LIMIT
+end
+LIMIT = 5
+print(isOver(6))
+```
+
+Lua sees `LIMIT` as a local that changes. Luau won't fold its value into `isOver`, and the
+function holds it by reference. With `"orderFunctions": true`, the function goes back below
+what it reads, and each local is declared where it's set:
+
+```lua
+local LIMIT = 5
+local function isOver(n)
+  return n > LIMIT
+end
+print(isOver(6))
+```
+
+Only top-level function definitions move, only down, and never past a statement that could
+run them, so the code runs in the same order. Functions that call each other still need one
+of them declared ahead. If a name would come to mean a different local, the file is left as
+it was.
+
+Most scripts compile smaller this way, but a few grow. Luau stores line numbers in a form
+that gets longer when a chunk's own statements are far apart, and a function moved between
+two of them can push one over the edge. Compare both if every byte counts.
 
 ## Source maps
 

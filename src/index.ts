@@ -1,6 +1,7 @@
 import { flattenLines } from "./flatten";
 import { formatLines } from "./format";
 import { type Line, inserted, lineMap, render, splitLines } from "./lines";
+import { orderLines } from "./order";
 import { shakeLines } from "./shake";
 import { remapSourceMap } from "./sourcemap";
 
@@ -9,6 +10,8 @@ interface PluginConfig {
   skipModules?: string[];
   format?: boolean;
   shake?: boolean;
+  /** Move hoisted functions below the locals they read, and declare those locals where they're set. */
+  orderFunctions?: boolean;
   /** Functions besides Luau's built-in maths whose calls the shake may drop when their result goes unused. */
   pureFunctions?: string[];
 }
@@ -55,7 +58,13 @@ const PLUGIN_NAME = "@gwigz/tstl-bundle-flatten";
  */
 export function transformLines(
   code: string,
-  { skipModules = [], format = true, shake = false, pureFunctions = [] }: Omit<PluginConfig, "name">,
+  {
+    skipModules = [],
+    format = true,
+    shake = false,
+    orderFunctions = false,
+    pureFunctions = [],
+  }: Omit<PluginConfig, "name">,
   warn?: (message: string) => void,
 ): Line[] {
   const original = splitLines(code);
@@ -67,6 +76,10 @@ export function transformLines(
 
   if (shake) {
     lines = shakeLines(lines, { pureFunctions, warn });
+  }
+
+  if (orderFunctions) {
+    lines = orderLines(lines);
   }
 
   if (format) {

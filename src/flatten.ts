@@ -1,3 +1,4 @@
+import { type FlatModule, type Import, separateNames } from "./clashes";
 import { codeMask } from "./lexer";
 import { KEYWORDS } from "./tokens";
 import { type Line, inserted, isBlank, render, splitLines } from "./lines";
@@ -18,7 +19,7 @@ import { type Line, inserted, isBlank, render, splitLines } from "./lines";
 const MODULE = /\["([^"]+)"\] = function\([^)]*\)\s*\n([\s\S]*?)\n end,/dg;
 
 const EXPORTS_TABLE = "local ____exports = {}";
-const REQUIRE_LINE = /^[ \t]*(?:local (____\w+) = )?require\("[^"]+"\)$/;
+const REQUIRE_LINE = /^[ \t]*(?:local (____\w+) = )?require\("([^"]+)"\)$/;
 const IMPORT_LINE = /^([ \t]*)local (\w+) = (____\w+)\.(\w+)$/;
 const NAMESPACE_REQUIRE = /^[ \t]*local \w+ = require\("([^"]+)"\)$/;
 const INDENT = /^ {4}/;
@@ -134,11 +135,11 @@ function stripReturn(lines: Line[]): Line[] {
   return lines.slice(0, stripped === "" ? 0 : stripped.split("\n").length);
 }
 
-/** Drops require() calls and resolves the destructuring that follows them. */
-function stripImports(lines: Line[]): Line[] {
+/** Drops require() calls and resolves the destructuring that follows them, noting each in `imports`. */
+function stripImports(lines: Line[], imports: Import[]): Line[] {
   // TSTL also prefixes escaped Lua keywords and temporaries with four underscores.
   // Only a binding introduced by require can supply a named import.
-  const modules = new Set<string>();
+  const modules = new Map<string, string>();
   const result: Line[] = [];
 
   for (let index = 0; index < lines.length; index++) {
@@ -150,7 +151,7 @@ function stripImports(lines: Line[]): Line[] {
       const close = lines.findIndex((other, at) => at > index && other.text === "end");
 
       if (close !== -1 && lines.slice(index + 1, close).some((other) => REQUIRE_LINE.test(other.text))) {
-        for (const unwrapped of stripImports(lines.slice(index + 1, close))) {
+        for (const unwrapped of stripImports(lines.slice(index + 1, close), imports)) {
           result.push({ ...unwrapped, text: unwrapped.text.replace(INDENT, "") });
         }
 
@@ -162,7 +163,7 @@ function stripImports(lines: Line[]): Line[] {
 
     const binding = REQUIRE_LINE.exec(line.text);
     if (binding) {
-      if (binding[1]) modules.add(binding[1]);
+      if (binding[1]) modules.set(binding[1], binding[2]);
       continue;
     }
 
@@ -174,7 +175,9 @@ function stripImports(lines: Line[]): Line[] {
       continue;
     }
 
-    const [, indent, localName, , exportName] = match;
+    const [, indent, localName, from, exportName] = match;
+
+    imports.push({ from: modules.get(from)!, exported: exportName, local: localName });
 
     // Same name means the earlier module already put it in scope.
     if (localName === exportName) continue;
@@ -247,7 +250,7 @@ export function flattenLines(lines: Line[], skipModules: string[]): Line[] {
   // Everything before the module table is kept verbatim.
   const header = code.slice(0, runtimeStart + 1);
   const headerLineCount = header.split("\n").length - 1;
-  const bodies: Line[][] = [];
+  const bodies: FlatModule[] = [];
   const names = new Map<string, string>();
 
   MODULE.lastIndex = 0;
@@ -260,14 +263,17 @@ export function flattenLines(lines: Line[], skipModules: string[]): Line[] {
     const bodyStart = match.indices![2]![0];
     const firstLine = code.slice(0, bodyStart).split("\n").length - 1;
     const bodyLines = lines.slice(firstLine, firstLine + match[2].split("\n").length);
+    const imports: Import[] = [];
     const body = trimLines(
-      stripEmptyScopes(stripImports(stripReturn(stripExports(keywordFields(bodyLines, names, code))))),
+      stripEmptyScopes(stripImports(stripReturn(stripExports(keywordFields(bodyLines, names, code))), imports)),
     );
 
     // An emptied-out module still contributes its separator, as it did when
     // this worked on strings and pushed "" into the joined list.
-    bodies.push(body.length > 0 ? body : [inserted("")]);
+    bodies.push({ name: match[1], lines: body.length > 0 ? body : [inserted("")], imports });
   }
+
+  separateNames(bodies, code);
 
   const result = lines.slice(0, headerLineCount);
 
@@ -275,7 +281,7 @@ export function flattenLines(lines: Line[], skipModules: string[]): Line[] {
   // line, which is what joining an empty list of bodies used to produce.
   if (bodies.length === 0) result.push(inserted(""));
 
-  for (const [index, body] of bodies.entries()) {
+  for (const [index, { lines: body }] of bodies.entries()) {
     // Bodies are separated by a blank line, which nothing in the bundle owns.
     if (index > 0) result.push(inserted(""));
 

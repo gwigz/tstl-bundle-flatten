@@ -1,5 +1,17 @@
 # @gwigz/tstl-bundle-flatten
 
+## 1.5.0
+
+### Minor Changes
+
+- [#15](https://github.com/gwigz/tstl-bundle-flatten/pull/15) [`103d79f`](https://github.com/gwigz/tstl-bundle-flatten/commit/103d79f263e866374dd4aa76932a062fe63b231e) Thanks [@gwigz](https://github.com/gwigz)! - shake away functions that only call each other
+
+- [#15](https://github.com/gwigz/tstl-bundle-flatten/pull/15) [`103d79f`](https://github.com/gwigz/tstl-bundle-flatten/commit/103d79f263e866374dd4aa76932a062fe63b231e) Thanks [@gwigz](https://github.com/gwigz)! - add `orderFunctions`, which moves hoisted functions below the locals they read so those can be declared in place
+
+### Patch Changes
+
+- [#17](https://github.com/gwigz/tstl-bundle-flatten/pull/17) [`764c747`](https://github.com/gwigz/tstl-bundle-flatten/commit/764c74710877145f8970382ab1e9204a803958da) Thanks [@gwigz](https://github.com/gwigz)! - rename a module's own local that would stand in for another module's export of the same name
+
 ## 1.4.5
 
 ### Patch Changes

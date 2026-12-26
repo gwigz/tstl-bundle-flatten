@@ -44,6 +44,10 @@ function transform(code: string, skipModules: string[] = []) {
   return formatLua(flattenBundle(code, skipModules));
 }
 
+function transformShaken(code: string, skipModules: string[] = []) {
+  return formatLua(shakeBundle(flattenBundle(code, skipModules)));
+}
+
 describe("flattenBundle", () => {
   test("passes through non-bundle code unchanged", () => {
     const code = `--[[ Generated with https://github.com/TypeScriptToLua/TypeScriptToLua ]]
@@ -131,6 +135,134 @@ return ____exports`,
 
     expect(flattened).toContain("\nlocal alias = value\n");
     expect(flattened).not.toContain("do");
+  });
+
+  test("a re-export reads the required module even when both export the same name", () => {
+    const code = tstlBundle(
+      [
+        [
+          "first",
+          `local ____exports = {}
+____exports.value = 1
+return ____exports`,
+        ],
+        [
+          "second",
+          `local ____exports = {}
+____exports.value = 2
+do
+    local ____first = require("first")
+    ____exports.original = ____first.value
+end
+return ____exports`,
+        ],
+        [
+          "entry",
+          `local ____second = require("second")
+local value = ____second.value
+local original = ____second.original
+print(value, original)`,
+        ],
+      ],
+      "entry",
+    );
+
+    const flat = flattenBundle(code, []);
+    for (const out of [flat, transformShaken(code)]) {
+      const first = out.match(/^local (\w+) = 1$/m)![1];
+      const second = out.match(/^local (\w+) = 2$/m)![1];
+      expect(first).not.toBe(second);
+      expect(out).toContain(`local original = ${first}\n`);
+      expect(out).toContain(`local value = ${second}\n`);
+      expect(out).toContain("print(value, original)");
+    }
+  });
+
+  test("ordinary imports and recursive calls keep their own module's function", () => {
+    const code = tstlBundle(
+      [
+        [
+          "a",
+          `local ____exports = {}
+function ____exports.step(n)
+    if n == 0 then return 0 end
+    return ____exports.step(n - 1)
+end
+return ____exports`,
+        ],
+        [
+          "b",
+          `local ____exports = {}
+function ____exports.step(n)
+    return n
+end
+return ____exports`,
+        ],
+        [
+          "entry",
+          `local ____b = require("b")
+local step = ____b.step
+local ____a = require("a")
+local other = ____a.step
+print(step(2), other(2))`,
+        ],
+      ],
+      "entry",
+    );
+    const out = flattenBundle(code, []);
+    const [first, second] = [...out.matchAll(/local function (\w+)\(n\)/g)].map((match) => match[1]);
+    expect(first).not.toBe(second);
+    expect(out).toContain(`return ${first}(n - 1)`);
+    expect(out).toContain(`local step = ${second}\n`);
+    expect(out).toContain(`local other = ${first}\n`);
+  });
+
+  test("an unchanged re-export shares its source binding through a barrel", () => {
+    const code = tstlBundle(
+      [
+        [
+          "a",
+          `local ____exports = {}
+local ____export1_value = 0
+local function read()
+    return ____exports.value
+end
+____exports.value = 1
+print(read(), ____export1_value)
+return ____exports`,
+        ],
+        [
+          "barrel",
+          `local ____exports = {}
+do
+    local ____a = require("a")
+    ____exports.value = ____a.value
+end
+return ____exports`,
+        ],
+        [
+          "b",
+          `local ____exports = {}
+____exports.value = 2
+return ____exports`,
+        ],
+        [
+          "entry",
+          `local ____barrel = require("barrel")
+local first = ____barrel.value
+print(first)`,
+        ],
+      ],
+      "entry",
+    );
+    const out = flattenBundle(code, []);
+    const name = out.match(/^(\w+) = 1$/m)![1];
+    expect(name).not.toBe("____export1_value");
+    expect(out).toContain(`local ${name}\n`);
+    expect(out).toContain(`return ${name}\n`);
+    expect(out).toContain(`local first = ${name}\n`);
+    expect(out).not.toContain(`local ${name} = ${name}`);
+    expect(flattenBundle(code, ["b"])).toContain("local first = value");
   });
 
   test("refuses a namespace import, which has no object left to name", () => {
@@ -772,10 +904,6 @@ print((if ok then f else g)("z"), (if ok then t else u).field)
 });
 
 describe("full pipeline (flatten + shake + format)", () => {
-  function transformShaken(code: string, skipModules: string[] = []) {
-    return formatLua(shakeBundle(flattenBundle(code, skipModules)));
-  }
-
   test("drops vendored exports the entry never uses", () => {
     // Mirrors the vendored-modules case: utilities exports three helpers
     // through a barrel, the entry imports only one. The unused function

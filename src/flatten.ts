@@ -18,7 +18,7 @@ import { type Line, inserted, isBlank, render, splitLines } from "./lines";
 const MODULE = /\["([^"]+)"\] = function\([^)]*\)\s*\n([\s\S]*?)\n end,/dg;
 
 const EXPORTS_TABLE = "local ____exports = {}";
-const REQUIRE_LINE = /^[ \t]*(?:local (____\w+) = )?require\("[^"]+"\)$/;
+const REQUIRE_LINE = /^[ \t]*(?:local (____\w+) = )?require\("([^"]+)"\)$/;
 const IMPORT_LINE = /^([ \t]*)local (\w+) = (____\w+)\.(\w+)$/;
 const NAMESPACE_REQUIRE = /^[ \t]*local \w+ = require\("([^"]+)"\)$/;
 const INDENT = /^ {4}/;
@@ -90,17 +90,70 @@ function earlyExports(lines: Line[]): Set<string> {
   return new Set([...mentioned].filter((name) => early.has(name)));
 }
 
+type ExportNames = Map<string, Map<string, string>>;
+
+/** A shared spelling cannot stand for two modules' exports once the closures go.
+ * Give each a fresh name, including the first one. Otherwise a later import
+ * could shadow that first binding before another module reads it by alias. */
+function distinctExports(modules: [string, Line[]][], code: string): ExportNames {
+  const owners = new Map<string, Set<string>>();
+  const forwarded: [to: string, from: string, field: string][] = [];
+  for (const [id, lines] of modules) {
+    const sources = new Map<string, string>();
+    for (const { text } of lines) {
+      const source = REQUIRE_LINE.exec(text);
+      if (source?.[1]) sources.set(source[1], source[2]);
+
+      // A barrel forwarding a name unchanged needs no extra local.
+      const pass = /^\s*____exports\.(\w+) = (____\w+)\.\1$/.exec(text);
+      if (pass && sources.has(pass[2])) {
+        forwarded.push([id, sources.get(pass[2])!, pass[1]]);
+        continue;
+      }
+
+      for (const [, fn, field] of text.matchAll(EXPORT_DEFINITION)) {
+        const name = fn ?? field;
+        if (!owners.has(name)) owners.set(name, new Set());
+        owners.get(name)!.add(id);
+      }
+    }
+  }
+
+  const names: ExportNames = new Map();
+  let index = 0;
+  for (const [name, ids] of owners) {
+    if (ids.size < 2) continue;
+    for (const id of ids) {
+      let fresh: string;
+      do {
+        fresh = `____export${++index}_${name}`;
+      } while (code.includes(fresh));
+      if (!names.has(id)) names.set(id, new Map());
+      names.get(id)!.set(name, fresh);
+    }
+  }
+  // Modules are already in dependency order, including chains of barrels.
+  for (const [to, from, field] of forwarded) {
+    const binding = names.get(from)?.get(field);
+    if (!binding) continue;
+    if (!names.has(to)) names.set(to, new Map());
+    names.get(to)!.set(field, binding);
+  }
+  return names;
+}
+
 /** Rewrites the ____exports table away, one line at a time. */
-function stripExports(lines: Line[]): Line[] {
+function stripExports(lines: Line[], names?: Map<string, string>): Line[] {
+  const binding = (name: string) => names?.get(name) ?? name;
   const early = earlyExports(lines);
   const local = (name: string) => (early.has(name) ? "" : "local ");
 
   const rewritten = lines.map((line) => ({
     ...line,
     text: line.text
-      .replace(/function ____exports\.(\w+)\s*\(/g, (_, name) => `${local(name)}function ${name}(`)
-      .replace(/____exports\.(\w+)\s*=(?!=)/g, (_, name) => `${local(name)}${name} =`)
-      .replace(/____exports\./g, ""),
+      .replace(/function ____exports\.(\w+)\s*\(/g, (_, name) => `${local(name)}function ${binding(name)}(`)
+      .replace(/____exports\.(\w+)\s*=(?!=)/g, (_, name) => `${local(name)}${binding(name)} =`)
+      .replace(EXPORT_MENTION, (_, name) => binding(name)),
   }));
 
   // Only the first declaration goes, matching the original single replace.
@@ -117,7 +170,7 @@ function stripExports(lines: Line[]): Line[] {
   }
 
   // Declared where the table was, so every function below shares the one local.
-  const declarations = early.size > 0 ? [inserted(`local ${[...early].join(", ")}`)] : [];
+  const declarations = early.size > 0 ? [inserted(`local ${[...early].map(binding).join(", ")}`)] : [];
 
   return [...rewritten.slice(0, index), ...declarations, ...rest];
 }
@@ -135,10 +188,10 @@ function stripReturn(lines: Line[]): Line[] {
 }
 
 /** Drops require() calls and resolves the destructuring that follows them. */
-function stripImports(lines: Line[]): Line[] {
+function stripImports(lines: Line[], names: ExportNames): Line[] {
   // TSTL also prefixes escaped Lua keywords and temporaries with four underscores.
   // Only a binding introduced by require can supply a named import.
-  const modules = new Set<string>();
+  const modules = new Map<string, string>();
   const result: Line[] = [];
 
   for (let index = 0; index < lines.length; index++) {
@@ -150,7 +203,7 @@ function stripImports(lines: Line[]): Line[] {
       const close = lines.findIndex((other, at) => at > index && other.text === "end");
 
       if (close !== -1 && lines.slice(index + 1, close).some((other) => REQUIRE_LINE.test(other.text))) {
-        for (const unwrapped of stripImports(lines.slice(index + 1, close))) {
+        for (const unwrapped of stripImports(lines.slice(index + 1, close), names)) {
           result.push({ ...unwrapped, text: unwrapped.text.replace(INDENT, "") });
         }
 
@@ -162,7 +215,7 @@ function stripImports(lines: Line[]): Line[] {
 
     const binding = REQUIRE_LINE.exec(line.text);
     if (binding) {
-      if (binding[1]) modules.add(binding[1]);
+      if (binding[1]) modules.set(binding[1], binding[2]);
       continue;
     }
 
@@ -174,7 +227,8 @@ function stripImports(lines: Line[]): Line[] {
       continue;
     }
 
-    const [, indent, localName, , exportName] = match;
+    const [, indent, localName, from, field] = match;
+    const exportName = names.get(modules.get(from)!)?.get(field) ?? field;
 
     // Same name means the earlier module already put it in scope.
     if (localName === exportName) continue;
@@ -247,7 +301,7 @@ export function flattenLines(lines: Line[], skipModules: string[]): Line[] {
   // Everything before the module table is kept verbatim.
   const header = code.slice(0, runtimeStart + 1);
   const headerLineCount = header.split("\n").length - 1;
-  const bodies: Line[][] = [];
+  const modules: [string, Line[]][] = [];
   const names = new Map<string, string>();
 
   MODULE.lastIndex = 0;
@@ -260,9 +314,14 @@ export function flattenLines(lines: Line[], skipModules: string[]): Line[] {
     const bodyStart = match.indices![2]![0];
     const firstLine = code.slice(0, bodyStart).split("\n").length - 1;
     const bodyLines = lines.slice(firstLine, firstLine + match[2].split("\n").length);
-    const body = trimLines(
-      stripEmptyScopes(stripImports(stripReturn(stripExports(keywordFields(bodyLines, names, code))))),
-    );
+    modules.push([match[1], keywordFields(bodyLines, names, code)]);
+  }
+
+  const bindings = distinctExports(modules, code);
+  const bodies: Line[][] = [];
+  for (const [id, bodyLines] of modules) {
+    const locals = stripReturn(stripExports(bodyLines, bindings.get(id)));
+    const body = trimLines(stripEmptyScopes(stripImports(locals, bindings)));
 
     // An emptied-out module still contributes its separator, as it did when
     // this worked on strings and pushed "" into the joined list.

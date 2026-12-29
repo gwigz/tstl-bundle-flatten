@@ -65,7 +65,7 @@ function keywordFields(lines: Line[], names: Map<string, string>, bundle: string
 }
 
 /**
- * Exports a module mentions above their definition, in the order they're mentioned.
+ * Exports that need a shared declaration, in the order they are mentioned.
  *
  * A read of `____exports.x` looks the name up when it runs, so it can stand above the line that
  * fills it in. A local can't be seen above its own declaration: the same read would reach for a
@@ -73,16 +73,15 @@ function keywordFields(lines: Line[], names: Map<string, string>, bundle: string
  */
 function earlyExports(lines: Line[]): Set<string> {
   const mentioned = new Set<string>();
-  const defined = new Set<string>();
   const early = new Set<string>();
 
   for (const { text } of lines) {
     const definitions = new Set([...text.matchAll(EXPORT_DEFINITION)].map((match) => match[1] ?? match[2]));
 
     for (const name of definitions) {
-      if (mentioned.has(name) && !defined.has(name)) early.add(name);
-
-      defined.add(name);
+      // A repeated definition is an assignment, even when the first write
+      // sits inside a function before the module-level initialiser.
+      if (mentioned.has(name)) early.add(name);
     }
 
     for (const [, name] of text.matchAll(EXPORT_MENTION)) mentioned.add(name);

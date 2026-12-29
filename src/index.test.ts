@@ -932,3 +932,32 @@ return ____exports`,
   expect(out).toContain("local function ____export_repeat(n)");
   expect(out).toContain("and ____export_repeat(n - 1)");
 });
+
+test("a mutable export shares one binding even if its first mention is a write", () => {
+  const init = "____exports.count = 0";
+  const bump = `local function bump()
+    ____exports.count = ____exports.count + 1
+end`;
+  for (const lines of [
+    [init, bump],
+    [bump, init],
+  ]) {
+    const code = tstlBundle(
+      [
+        [
+          "counter",
+          ["local ____exports = {}", ...lines, "bump()", "print(____exports.count)", "return ____exports"].join("\n"),
+        ],
+      ],
+      "counter",
+    );
+    const flat = flattenBundle(code, []);
+    for (const text of [flat, shakeBundle(flat)]) {
+      expect(text).toMatch(/local count\s/);
+      expect(text).not.toContain("local count = count");
+      expect(text).toContain("count = count + 1");
+      expect(text).toContain("count = 0");
+      expect(text).toContain("print(count)");
+    }
+  }
+});

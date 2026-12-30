@@ -961,3 +961,26 @@ end`;
     }
   }
 });
+
+test("a first and only write inside a function assigns the export read outside it", () => {
+  for (const indent of ["", "    "]) {
+    const body = [
+      "local ____exports = {}",
+      "function ____exports.fit(spec)",
+      "    ____exports.car = build(spec)",
+      "end",
+      "____exports.fit(12)",
+      "print(____exports.car)",
+      "return ____exports",
+    ]
+      .map((line) => indent + line)
+      .join("\n");
+    const flat = flattenBundle(tstlBundle([["rig", body]], "rig"), []);
+    for (const text of [flat, shakeBundle(flat)]) {
+      expect(text).toMatch(/local car\s/);
+      expect(text).not.toContain("local car = build");
+      expect(text).toContain("car = build(spec)");
+      expect(text).toContain("print(car)");
+    }
+  }
+});

@@ -64,6 +64,13 @@ function keywordFields(lines: Line[], names: Map<string, string>, bundle: string
   });
 }
 
+// A renaming re-export loses its temporary scope when imports are stripped.
+function reexportEnd(lines: Line[], index: number): number {
+  if (lines[index].text !== "do") return -1;
+  const close = lines.findIndex((line, at) => at > index && line.text === "end");
+  return close !== -1 && lines.slice(index + 1, close).some((line) => REQUIRE_LINE.test(line.text)) ? close : -1;
+}
+
 /**
  * Exports that need a shared declaration, in the order they are mentioned.
  *
@@ -72,16 +79,22 @@ function keywordFields(lines: Line[], names: Map<string, string>, bundle: string
  * global instead, which is nil.
  */
 function earlyExports(lines: Line[]): Set<string> {
+  const table = lines.find(({ text }) => text.endsWith(EXPORTS_TABLE));
+  const base = table ? table.text.length - EXPORTS_TABLE.length : 0;
   const mentioned = new Set<string>();
   const early = new Set<string>();
 
-  for (const { text } of lines) {
+  let unwrappedThrough = -1;
+  for (const [i, { text }] of lines.entries()) {
+    if (text === "do") unwrappedThrough = reexportEnd(lines, i);
     const definitions = new Set([...text.matchAll(EXPORT_DEFINITION)].map((match) => match[1] ?? match[2]));
 
     for (const name of definitions) {
       // A repeated definition is an assignment, even when the first write
       // sits inside a function before the module-level initialiser.
-      if (mentioned.has(name)) early.add(name);
+      // A function can also provide the only write. A declaration inside
+      // that function would hide the value from every other reader.
+      if (mentioned.has(name) || (i > unwrappedThrough && /^\s/.test(text.slice(base)))) early.add(name);
     }
 
     for (const [, name] of text.matchAll(EXPORT_MENTION)) mentioned.add(name);
@@ -144,20 +157,13 @@ function stripImports(lines: Line[], imports: Import[]): Line[] {
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
 
-    // A renaming re-export is scoped in a bare `do` block so its require is local to it. The
-    // block now holds a top-level local instead, which nothing outside could see.
-    if (line.text === "do") {
-      const close = lines.findIndex((other, at) => at > index && other.text === "end");
-
-      if (close !== -1 && lines.slice(index + 1, close).some((other) => REQUIRE_LINE.test(other.text))) {
-        for (const unwrapped of stripImports(lines.slice(index + 1, close), imports)) {
-          result.push({ ...unwrapped, text: unwrapped.text.replace(INDENT, "") });
-        }
-
-        index = close;
-
-        continue;
+    const close = reexportEnd(lines, index);
+    if (close !== -1) {
+      for (const unwrapped of stripImports(lines.slice(index + 1, close), imports)) {
+        result.push({ ...unwrapped, text: unwrapped.text.replace(INDENT, "") });
       }
+      index = close;
+      continue;
     }
 
     const binding = REQUIRE_LINE.exec(line.text);
